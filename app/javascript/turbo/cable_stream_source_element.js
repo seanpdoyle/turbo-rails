@@ -5,6 +5,9 @@ import snakeize from "./snakeize"
 class TurboCableStreamSourceElement extends HTMLElement {
   static observedAttributes = ["channel", "signed-stream-name"]
 
+  #subscribed = false
+  #previouslySubscribed = false
+
   constructor() {
     super()
     this.addEventListener("turbo:before-morph-attribute", this.#preserveConnectedAttribute)
@@ -28,6 +31,7 @@ class TurboCableStreamSourceElement extends HTMLElement {
   attributeChangedCallback() {
     if (this.subscription) {
       this.disconnectedCallback()
+      this.#previouslySubscribed = false
       this.connectedCallback()
     }
   }
@@ -39,16 +43,33 @@ class TurboCableStreamSourceElement extends HTMLElement {
 
   subscriptionConnected() {
     this.setAttribute("connected", "")
+
+    if (!this.#subscribed) {
+      // Action Cable's own `reconnected` flag is only true for the first
+      // subscription confirmed after the socket reopens, so track it per element
+      const reconnected = this.#previouslySubscribed
+      this.#subscribed = this.#previouslySubscribed = true
+      this.#dispatch("turbo:cable-stream-source-connected", { reconnected })
+    }
   }
 
   subscriptionDisconnected() {
     this.removeAttribute("connected")
+
+    if (this.#subscribed) {
+      this.#subscribed = false
+      this.#dispatch("turbo:cable-stream-source-disconnected")
+    }
   }
 
   get channel() {
     const channel = this.getAttribute("channel")
     const signed_stream_name = this.getAttribute("signed-stream-name")
     return { channel, signed_stream_name, ...snakeize({ ...this.dataset }) }
+  }
+
+  #dispatch(name, detail) {
+    this.dispatchEvent(new CustomEvent(name, { bubbles: true, composed: true, detail }))
   }
 
   #preserveConnectedAttribute = (event) => {

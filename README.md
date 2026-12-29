@@ -102,6 +102,55 @@ Use the [`turbo_stream_from` helper](https://rubydoc.info/github/hotwired/turbo-
 
 Use `dom_id(todo)` as the ID of the todo partial's root element so broadcasts can target it. Broadcast from [model callbacks](https://rubydoc.info/github/hotwired/turbo-rails/main/Turbo/Broadcastable/ClassMethods#broadcasts-instance_method) or directly through [`Turbo::StreamsChannel`](https://rubydoc.info/github/hotwired/turbo-rails/main/Turbo/Streams/Broadcasts).
 
+### Responding to connections and disconnections
+
+Broadcasts sent before a page has subscribed to a stream, or while its Web Socket is down, are not delivered. The `<turbo-cable-stream-source>` element rendered by `turbo_stream_from` dispatches events so that your application can account for those gaps:
+
+* `turbo:cable-stream-source-connected` fires when the server confirms the subscription. Broadcasts sent from then on will be received. `event.detail.reconnected` is `true` when the element had already been connected to the same stream, and `false` the first time.
+* `turbo:cable-stream-source-disconnected` fires when a connected element stops receiving broadcasts: the Web Socket closed, its stream changed, or it was removed from the document.
+
+Both events bubble, and `event.target` is the `<turbo-cable-stream-source>`. The element's `[connected]` attribute is updated before they fire.
+
+For example, reload content that might have been missed while disconnected:
+
+```js
+addEventListener("turbo:cable-stream-source-connected", ({ detail }) => {
+  if (detail.reconnected) Turbo.visit(location.href, { action: "replace" })
+})
+```
+
+Or wait for the subscription before starting a job that broadcasts its result. Since the element might connect before your listener is attached, check for the `[connected]` attribute too:
+
+```js
+// app/javascript/controllers/report_controller.js
+import { Controller } from "@hotwired/stimulus"
+
+export default class extends Controller {
+  static targets = ["source", "form"]
+
+  connect() {
+    if (this.sourceTarget.hasAttribute("connected")) this.start()
+  }
+
+  start() {
+    if (this.started) return
+
+    this.started = true
+    this.formTarget.requestSubmit()
+  }
+}
+```
+
+```erb
+<div data-controller="report" data-action="turbo:cable-stream-source-connected->report#start">
+  <%= turbo_stream_from @report, data: { report_target: "source" } %>
+  <%= form_with url: report_runs_path(@report), data: { report_target: "form" } do %>
+  <% end %>
+</div>
+```
+
+When the element is removed from the document, `turbo:cable-stream-source-disconnected` does not reach listeners on `document` or `window`. Listen on the element itself, or on an ancestor that is removed along with it.
+
 ### Testing Turbo Stream Broadcasts
 
 Receiving server-generated Turbo Broadcasts requires a connected Web Socket.

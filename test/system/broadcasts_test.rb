@@ -133,7 +133,102 @@ class BroadcastsTest < ApplicationSystemTestCase
     assert_turbo_cable_stream_source message, connected: true
   end
 
+  test "the turbo-cable-stream-source dispatches turbo:cable-stream-source-connected once it can receive broadcasts" do
+    visit articles_path
+    record_cable_stream_source_events
+    execute_script "Turbo.visit(arguments[0])", messages_path
+
+    assert_cable_stream_source_events ["connected", { "reconnected" => false }]
+    assert_broadcasts_text "Message 1", to: :messages do |text, target|
+      Message.create(content: text).broadcast_append_to(target)
+    end
+  end
+
+  test "the turbo-cable-stream-source dispatches events when its stream changes" do
+    original, other = Message.create! [{ content: "original content" }, { content: "other content" }]
+
+    visit message_path(original)
+    record_cable_stream_source_events
+    reconnect_cable_stream_source from: original, to: other
+
+    assert_cable_stream_source_events ["disconnected", nil], ["connected", { "reconnected" => false }]
+  end
+
+  test "every turbo-cable-stream-source dispatches events when the Web Socket drops and reopens" do
+    visit messages_path
+    append_cable_stream_source "other"
+    assert_turbo_cable_stream_source count: 2, connected: true
+    record_cable_stream_source_events
+    reopen_cable_connection
+
+    assert_cable_stream_source_events(
+      ["disconnected", nil], ["disconnected", nil],
+      ["connected", { "reconnected" => true }], ["connected", { "reconnected" => true }]
+    )
+  end
+
+  test "the turbo-cable-stream-source dispatches turbo:cable-stream-source-disconnected to itself when removed" do
+    visit messages_path
+    record_cable_stream_source_events on: "turbo-cable-stream-source"
+    execute_script "document.querySelector('turbo-cable-stream-source').remove()"
+
+    assert_cable_stream_source_events ["disconnected", nil]
+  end
+
+  test "the turbo-cable-stream-source does not dispatch events when removed before it connects" do
+    visit articles_path
+    record_cable_stream_source_events
+    execute_script <<~JS, Turbo::StreamsChannel.signed_stream_name("messages")
+      const source = document.createElement("turbo-cable-stream-source")
+      source.setAttribute("channel", "Turbo::StreamsChannel")
+      source.setAttribute("signed-stream-name", arguments[0])
+      source.addEventListener("turbo:cable-stream-source-disconnected", () => window.cableStreamSourceEvents.push("unexpected"))
+      document.body.append(source)
+      source.remove()
+    JS
+
+    assert_cable_stream_source_events
+  end
+
   private
+
+  def record_cable_stream_source_events(on: "html")
+    execute_script <<~JS, on
+      window.cableStreamSourceEvents = []
+      for (const name of ["connected", "disconnected"]) {
+        document.querySelector(arguments[0]).addEventListener(`turbo:cable-stream-source-${name}`, ({ target, detail }) => {
+          if (target.hasAttribute("connected") !== (name === "connected")) throw new Error("[connected] is out of sync")
+          window.cableStreamSourceEvents.push([name, detail])
+        })
+      }
+    JS
+  end
+
+  def assert_cable_stream_source_events(*expected)
+    page.document.synchronize do
+      actual = evaluate_script("window.cableStreamSourceEvents")
+      raise Capybara::ExpectationNotMet, "expected #{expected}, got #{actual}" unless actual == expected
+    end
+
+    assert_equal expected, evaluate_script("window.cableStreamSourceEvents")
+  end
+
+  def append_cable_stream_source(streamable)
+    execute_script <<~JS, Turbo::StreamsChannel.signed_stream_name(streamable)
+      const source = document.querySelector("turbo-cable-stream-source").cloneNode()
+      source.removeAttribute("connected")
+      source.setAttribute("signed-stream-name", arguments[0])
+      document.body.append(source)
+    JS
+  end
+
+  def reopen_cable_connection
+    execute_script <<~JS
+      import("@hotwired/turbo-rails")
+        .then(({ cable }) => cable.getConsumer())
+        .then(({ connection }) => connection.reopen())
+    JS
+  end
 
   def reconnect_cable_stream_source(from:, to:)
     cable_stream_source = find(:turbo_cable_stream_source, signed_stream_name: from)

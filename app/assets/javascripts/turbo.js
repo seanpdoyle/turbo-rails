@@ -5421,6 +5421,8 @@ function walk(obj) {
 
 class TurboCableStreamSourceElement extends HTMLElement {
   static observedAttributes=[ "channel", "signed-stream-name" ];
+  #subscribed=false;
+  #previouslySubscribed=false;
   constructor() {
     super();
     this.addEventListener("turbo:before-morph-attribute", this.#preserveConnectedAttribute);
@@ -5441,6 +5443,7 @@ class TurboCableStreamSourceElement extends HTMLElement {
   attributeChangedCallback() {
     if (this.subscription) {
       this.disconnectedCallback();
+      this.#previouslySubscribed = false;
       this.connectedCallback();
     }
   }
@@ -5452,9 +5455,20 @@ class TurboCableStreamSourceElement extends HTMLElement {
   }
   subscriptionConnected() {
     this.setAttribute("connected", "");
+    if (!this.#subscribed) {
+      const reconnected = this.#previouslySubscribed;
+      this.#subscribed = this.#previouslySubscribed = true;
+      this.#dispatch("turbo:cable-stream-source-connected", {
+        reconnected: reconnected
+      });
+    }
   }
   subscriptionDisconnected() {
     this.removeAttribute("connected");
+    if (this.#subscribed) {
+      this.#subscribed = false;
+      this.#dispatch("turbo:cable-stream-source-disconnected");
+    }
   }
   get channel() {
     const channel = this.getAttribute("channel");
@@ -5466,6 +5480,13 @@ class TurboCableStreamSourceElement extends HTMLElement {
         ...this.dataset
       })
     };
+  }
+  #dispatch(name, detail) {
+    this.dispatchEvent(new CustomEvent(name, {
+      bubbles: true,
+      composed: true,
+      detail: detail
+    }));
   }
   #preserveConnectedAttribute=event => {
     if (event.target === this && event.detail.attributeName === "connected") {
