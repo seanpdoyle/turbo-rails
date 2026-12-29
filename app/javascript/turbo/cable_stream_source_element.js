@@ -65,7 +65,8 @@ class TurboCableStreamSourceElement extends HTMLElement {
     const subscription = await subscribeTo(channel, {
       received: this.dispatchMessageEvent.bind(this),
       connected: this.subscriptionConnected.bind(this),
-      disconnected: this.subscriptionDisconnected.bind(this)
+      disconnected: this.subscriptionDisconnected.bind(this),
+      rejected: this.#subscriptionRejected.bind(this)
     })
 
     if (channel === this.#subscribedChannel) {
@@ -73,6 +74,11 @@ class TurboCableStreamSourceElement extends HTMLElement {
     } else {
       subscription.unsubscribe()
     }
+  }
+
+  #subscriptionRejected() {
+    this.#subscribedChannel = null
+    this.subscription = null
   }
 
   #preserveConnectedAttribute = (event) => {

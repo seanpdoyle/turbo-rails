@@ -1,4 +1,5 @@
 require "application_system_test_case"
+require "minitest/mock"
 
 class BroadcastsTest < ApplicationSystemTestCase
   include ActiveJob::TestHelper
@@ -210,7 +211,51 @@ class BroadcastsTest < ApplicationSystemTestCase
     end
   end
 
+  test "the turbo-cable-stream-source resubscribes when moved after its subscription is rejected" do
+    visit messages_path
+
+    element = find(:turbo_cable_stream_source, connected: true)
+
+    Turbo::StreamsChannel.stub :verified_stream_name, nil do
+      element.execute_script <<~JS
+        window.cableSubscriptions = this.subscription.consumer.subscriptions
+        this.remove()
+        setTimeout(() => document.body.append(this))
+      JS
+
+      assert_selector :turbo_cable_stream_source, connected: false, count: 1
+      assert_cable_subscription_rejected
+    end
+
+    find(:turbo_cable_stream_source, connected: false).execute_script <<~JS
+      this.parentNode.appendChild(this)
+    JS
+
+    assert_selector :turbo_cable_stream_source, connected: true, count: 1
+    assert_broadcasts_text "Message 1", to: :messages do |text, target|
+      Message.create(content: text).broadcast_append_to(target)
+    end
+  end
+
   private
+
+  def assert_cable_subscription_rejected
+    rejected = evaluate_async_script <<~JS
+      const [resolve] = arguments
+      const deadline = Date.now() + 2000
+      const check = () => {
+        const { length } = window.cableSubscriptions.subscriptions
+        if (length === 0 || Date.now() > deadline) {
+          resolve(length === 0)
+        } else {
+          setTimeout(check, 10)
+        }
+      }
+      check()
+    JS
+
+    assert rejected, "Expected Action Cable to reject the subscription"
+  end
 
   def record_cable_commands(element)
     element.execute_script <<~JS
