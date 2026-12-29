@@ -5,8 +5,7 @@ import snakeize from "./snakeize"
 class TurboCableStreamSourceElement extends HTMLElement {
   static observedAttributes = ["channel", "signed-stream-name"]
 
-  #identifier = JSON.stringify(null)
-  #subscriptionGeneration = 0
+  #subscribedChannel = null
 
   constructor() {
     super()
@@ -50,28 +49,29 @@ class TurboCableStreamSourceElement extends HTMLElement {
     await Promise.resolve()
 
     const channel = this.isConnected ? this.channel : null
-    const identifier = JSON.stringify(channel)
-    if (identifier === this.#identifier) return
 
-    this.#identifier = identifier
-    const generation = ++this.#subscriptionGeneration
+    if (JSON.stringify(channel) !== JSON.stringify(this.#subscribedChannel)) {
+      this.#subscribedChannel = channel
 
-    if (this.subscription) this.subscription.unsubscribe()
-    this.subscription = null
-    this.subscriptionDisconnected()
+      if (this.subscription) this.subscription.unsubscribe()
+      this.subscription = null
+      this.subscriptionDisconnected()
 
-    if (channel) {
-      const subscription = await subscribeTo(channel, {
-        received: (data) => { if (generation === this.#subscriptionGeneration) this.dispatchMessageEvent(data) },
-        connected: () => { if (generation === this.#subscriptionGeneration) this.subscriptionConnected() },
-        disconnected: () => { if (generation === this.#subscriptionGeneration) this.subscriptionDisconnected() }
-      })
+      if (channel) this.#subscribe(channel)
+    }
+  }
 
-      if (generation === this.#subscriptionGeneration) {
-        this.subscription = subscription
-      } else {
-        subscription.unsubscribe()
-      }
+  async #subscribe(channel) {
+    const subscription = await subscribeTo(channel, {
+      received: this.dispatchMessageEvent.bind(this),
+      connected: this.subscriptionConnected.bind(this),
+      disconnected: this.subscriptionDisconnected.bind(this)
+    })
+
+    if (channel === this.#subscribedChannel) {
+      this.subscription = subscription
+    } else {
+      subscription.unsubscribe()
     }
   }
 
